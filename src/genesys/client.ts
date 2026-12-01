@@ -3,6 +3,7 @@ import type { Attachment, InboundEvent } from '../core/types.js';
 import { createHash } from 'node:crypto';
 
 type Token = { value: string; expiresAt: number };
+export type GenesysApiResult = { status: number; body: unknown };
 
 /** OAuth client credentials and Open Messaging inbound APIs for one region. */
 export class GenesysClient {
@@ -22,13 +23,15 @@ export class GenesysClient {
     return body.access_token;
   }
   tokenStatus(): 'ready'|'expired'|'uncached' { const token=GenesysClient.tokens.get(this.cacheKey());return !token ? 'uncached' : token.expiresAt <= Date.now() ? 'expired' : 'ready'; }
-  private async post(path: string, body: unknown): Promise<unknown> {
+  private async post(path: string, body: unknown): Promise<GenesysApiResult> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await this.accessToken(attempt > 0);
       const response = await this.transport(`${this.host('api')}/api/v2/conversations/messages/${encodeURIComponent(this.config.integrationId)}/inbound/open/${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
       if (response.status === 401 && attempt === 0) continue;
-      if (!response.ok) throw new Error(`Genesys ${path} failed: HTTP ${response.status} ${await response.text()}`.slice(0, 500));
-      return response.status === 204 ? null : response.json();
+      const text=response.status===204?'':await response.text();let responseBody:unknown=null;
+      if(text){try{responseBody=JSON.parse(text);}catch{responseBody=text;}}
+      if (!response.ok) throw new Error(`Genesys ${path} failed: HTTP ${response.status} ${text}`.slice(0, 500));
+      return {status:response.status,body:responseBody};
     }
     throw new Error('Genesys authorization failed after token refresh');
   }
@@ -37,8 +40,8 @@ export class GenesysClient {
     const attachments: Attachment[] = event.attachments ?? [];
     return { channel: { platform: 'Open', type: 'Private', messageId: this.messageId(channelType, configId, event.id), to: { id: businessId }, from: { id: `${channelType}:${configId}:${event.userId}`, idType: 'Opaque', ...event.profile }, time: event.time }, type: attachments.length ? attachments[0].type : 'Text', text: event.text ?? '', attachments };
   }
-  sendMessage(event: InboundEvent, channelType: string, configId: string, businessId: string): Promise<unknown> { return this.post('message', GenesysClient.normalizeInbound(event, channelType, configId, businessId)); }
-  sendNormalizedMessage(body:Record<string,unknown>):Promise<unknown>{return this.post('message',body);}
-  sendEvent(body: unknown): Promise<unknown> { return this.post('event', body); }
-  sendReceipt(body: unknown): Promise<unknown> { return this.post('receipt', body); }
+  sendMessage(event: InboundEvent, channelType: string, configId: string, businessId: string): Promise<GenesysApiResult> { return this.post('message', GenesysClient.normalizeInbound(event, channelType, configId, businessId)); }
+  sendNormalizedMessage(body:Record<string,unknown>):Promise<GenesysApiResult>{return this.post('message',body);}
+  sendEvent(body: unknown): Promise<GenesysApiResult> { return this.post('event', body); }
+  sendReceipt(body: unknown): Promise<GenesysApiResult> { return this.post('receipt', body); }
 }

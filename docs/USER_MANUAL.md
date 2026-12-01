@@ -53,7 +53,7 @@ For Meta and WhatsApp, the bridge responds to the standard GET webhook challenge
 ## 4. Verify and operate
 
 1. Check **Dashboard** for channel status, recent errors, queue depth, and dead letters. A green service status means the process responds; it does not prove external delivery.
-2. Use **Messages** to inspect inbound/outbound records and **Sessions** to check the customer-to-Genesys conversation mapping. End a session only when you intend a new conversation for that customer.
+2. Use **Messages** to inspect inbound/outbound records and **Sessions** to check the customer-to-Genesys conversation mapping. Inbound status `accepted` means Genesys returned a successful HTTP response (often `202`, asynchronous acceptance); it does not prove routing. Check for the separate Genesys receipt status `Published` or `Failed` in Messages, including its reason on failure. End a session only when you intend a new conversation for that customer.
 3. Use **Queue > Retry now** or **Dead letters > Retry** after fixing a credential, network, or platform policy problem. Purge deletes pending delivery work, so use it only after confirming those messages may be discarded.
 
 ## Configuration backup and restore

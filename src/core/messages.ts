@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { dataDir } from './config.js';
 
-export type MessageRecord={time:string;channelId:string;direction:'inbound'|'outbound';status:string;messageId:string;raw:unknown;normalized:unknown;error?:string};
+export type MessageRecord={time:string;channelId:string;direction:'inbound'|'outbound';status:string;messageId:string;genesysMessageId?:string;raw:unknown;normalized:unknown;error?:string;genesys?:{httpStatus:number;response:unknown}};
 const path=resolve(dataDir,'logs/messages.jsonl');
 export async function recordMessage(record:MessageRecord):Promise<void>{await mkdir(resolve(dataDir,'logs'),{recursive:true});await appendFile(path,`${JSON.stringify(record)}\n`);}
 export async function listMessages(limit=200):Promise<MessageRecord[]>{let body='';try{body=await readFile(path,'utf8');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return [];throw error;}return body.trim().split('\n').filter(Boolean).slice(-limit).reverse().map(line=>JSON.parse(line) as MessageRecord);}

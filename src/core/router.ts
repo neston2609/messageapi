@@ -40,12 +40,22 @@ export class Router {
     const normalized=GenesysClient.normalizeInbound(hosted,channel.type,channel.id,genesys.integrationId);
     const hints=Object.fromEntries(['queueId','flowId'].filter(key=>typeof channel.options[key]==='string'&&channel.options[key]).map(key=>[key,channel.options[key]]));
     if(Object.keys(hints).length)(normalized.channel as Record<string,unknown>).metadata=hints;
-    await client.sendNormalizedMessage(normalized);
+    let genesysResult;
+    try{genesysResult=await client.sendNormalizedMessage(normalized);}catch(error){await recordMessage({time:new Date().toISOString(),channelId:channel.id,direction:'inbound',status:'failed',messageId:event.id,raw:event,normalized,error:error instanceof Error?error.message:String(error)});throw error;}
     await this.dedup.add(key,(await appStore.read()).dedupTtlHours*60*60_000);const first=!(await sessionStore.read()).some(x=>x.channelId===channel.id&&x.userId===event.userId);await touchSession(channel.id,event.userId,event.conversationId,event.replyToken);
     let reply:unknown=first?channel.options.welcomeMessage:undefined;
     if(channel.options.outOfHoursMessage){try{if(isOutsideBusinessHours(channel.options))reply=channel.options.outOfHoursMessage;}catch(error){reply=undefined;await recordMessage({time:new Date().toISOString(),channelId:channel.id,direction:'outbound',status:'configuration-error',messageId:`auto:${event.id}`,raw:channel.options,normalized:{},error:error instanceof Error?error.message:String(error)});}}
     if(typeof reply==='string'&&reply)try{await getAdapter(channel.type).sendOutbound({id:`auto:${event.id}`,userId:event.userId,text:reply},channel);}catch(error){await recordMessage({time:new Date().toISOString(),channelId:channel.id,direction:'outbound',status:'failed',messageId:`auto:${event.id}`,raw:{text:reply},normalized:{text:reply},error:error instanceof Error?error.message:String(error)});}
-    await recordMessage({time:new Date().toISOString(),channelId:channel.id,direction:'inbound',status:'sent',messageId:event.id,raw:event,normalized});
+    const genesysMessageId=String((normalized.channel as Record<string,unknown>).messageId);
+    await recordMessage({time:new Date().toISOString(),channelId:channel.id,direction:'inbound',status:'accepted',messageId:event.id,genesysMessageId,raw:event,normalized,genesys:{httpStatus:genesysResult.status,response:genesysResult.body}});
+  }
+  async inboundReceipt(integrationId:string,raw:Record<string,unknown>):Promise<void>{
+    const cfg=(await this.config.genesys()).find(x=>x.integrationId===integrationId);if(!cfg)throw new Error('Genesys integration unavailable for receipt');
+    const channelObject=raw.channel as Record<string,unknown>|undefined;const from=channelObject?.from as Record<string,unknown>|undefined;const fromId=typeof from?.id==='string'?from.id:'';
+    const channel=(await this.config.channels()).find(x=>x.integrationId===cfg.id&&fromId.startsWith(`${x.type}:${x.id}:`));
+    const reasons=Array.isArray(raw.reasons)?raw.reasons.map(item=>item&&typeof item==='object'&&'message'in item?String(item.message):'').filter(Boolean):[];
+    const messageId=String(raw.id??channelObject?.messageId??'unknown');const genesysMessageId=typeof channelObject?.messageId==='string'?channelObject.messageId:messageId;const status=typeof raw.status==='string'?raw.status:'receipt';
+    await recordMessage({time:new Date().toISOString(),channelId:channel?.id??cfg.id,direction:'inbound',status,messageId,genesysMessageId,raw,normalized:raw,...(reasons.length?{error:reasons.join('; ').slice(0,1000)}:{})});
   }
   async outbound(integrationId:string,raw:Record<string,unknown>):Promise<{channelId:string;event:OutboundEvent;integrationId:string;raw:Record<string,unknown>}>{
     const channelObject=raw.channel as Record<string,unknown>|undefined;const target=channelObject?.to as Record<string,unknown>|undefined;
